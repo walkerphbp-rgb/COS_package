@@ -1,0 +1,50 @@
+# REFERENCE / DOCUMENTATION ONLY. This file is NOT named render.yaml on purpose: it configures nothing by
+# existing in the repo. The real service is configured in the Render Dashboard (Environment page), or by
+# creating a Blueprint from this file yourself. Not applied to any real service.
+#
+# Persistence architecture (current): NO Persistent Disk. The service runs on the Render FREE plan with an
+# ephemeral filesystem. SQLite stays the live database; Backblaze B2 holds verified snapshots, and the
+# newest verified snapshot is restored at boot when the local database file is missing. See B2_BACKUP.md.
+#   LIVE-VALIDATED: recovery across planned redeploys (recovery_check.html COMPARE passes recorded in
+#                   GENERAL_CHIEF_OF_STAFF_FINAL_SPEC.md, "Persistence and recovery status").
+#   NOT VALIDATED LIVE: hard crash between snapshots (writes after the last verified snapshot, default
+#                   window about 15 s, are lost) and overlapping instances during a deploy.
+#
+# Deliberately NOT set here:
+#   COS_REQUIRE_PERSISTENT / COS_REQUIRE_MOUNT : they assert a persistent disk, and there is none.
+#   COS_DB_PATH / COS_PERSISTENT_ROOT          : the Dockerfile defaults (/data/cos.db, /data) are used; /data is
+#                                                 ephemeral on this plan, and B2 restore is what survives a redeploy.
+# Overlap: two instances can briefly coexist during a deploy; the B2 writer lease fences the older one on a
+# best-effort basis (B2_BACKUP.md section 1).
+services:
+  - type: web
+    name: chief-of-staff
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: COS_HOST
+        value: 0.0.0.0
+      - key: COS_TLS_TERMINATED
+        value: "1"
+      - key: COS_MODE
+        value: LIVE
+      # B2 snapshot backup and restore (opt-in layer; with COS_B2_BACKUP unset nothing below is used).
+      - key: COS_B2_BACKUP
+        value: "1"
+      - key: COS_B2_ENDPOINT      # https://s3.<region>.backblazeb2.com, shown on the bucket page
+        sync: false
+      - key: COS_B2_BUCKET        # private bucket
+        sync: false
+      - key: COS_B2_KEY_ID        # application key restricted to that one bucket; secret
+        sync: false
+      - key: COS_B2_APP_KEY       # secret; never commit
+        sync: false
+      # Optional: COS_B2_PREFIX (default cos/), COS_B2_MIN_INTERVAL_SEC (default 15), COS_B2_KEEP (default 48),
+      # COS_B2_REGION (only if it cannot be derived from the endpoint).
+      - key: COS_TOKEN            # bearer token for the operator API; secret
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false

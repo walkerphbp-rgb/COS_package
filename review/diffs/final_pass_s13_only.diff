@@ -1,0 +1,5 @@
+--- round2 §13 line	2026-11-28 12:25:33.484561513 +0000
++++ final-pass §13 line	2026-11-28 12:25:33.484561513 +0000
+@@ -1 +1 @@
+-🟡 This is the mock-mode result. `mode` will read `"LIVE"` once run with `--live` against real keys — that run has not yet happened and is a precondition for the project completion statement (§15).
++🟡 This is the recorded mock-mode result. The original run output is unavailable, and whether a `--live` run ever took place cannot be verified from the inspected package, so live acceptance is not claimed (consistent with `SECURITY_BOUNDARIES.md` §5). `mode` would read `"LIVE"` only for a run with `--live` against real keys whose output is retained; such a run remains a precondition for the project completion statement (§15).
