@@ -1,6 +1,6 @@
 # General Chief of Staff — Final Architecture Specification
 
-> **AUTHORITATIVE VERSION (documentation reconciliation, 2026-11-27).** This file supersedes the earlier drafts, which are preserved unchanged in `archive/` and, for the interim 2026-10-21 text, in the `-updated-2026-10-21` file beside it. Where this file and an archived draft disagree, this file governs. Documentation only: no application code, schema or configuration was changed by this reconciliation.
+> **AUTHORITATIVE VERSION (documentation reconciliation, 2026-11-27).** This file supersedes the earlier drafts, which are  preserved unchanged in Git history and,for the interim 2026-10-21 text, in the `-updated-2026-10-21` file beside it. Where this file and an archived draft disagree, this file governs. Documentation only: no application code, schema or configuration was changed by this reconciliation.
 
 > **Round 3 corrections (Team A Round 2 findings, applied 2026-11-28).** Documentation only. Clarifies: legacy `execute()` versus the canonical `gate.js` (§§2, 10, 11, 14, 15); the Test 16 v2 7/7 versus 27/27 references (§9, §12); the Test 17 live-versus-mock status (§12, §13); and approver identity (§§11, 14, 15). The 2026-09-20 date cited in `SECURITY_BOUNDARIES.md` §5 is an earlier historical update, not a reconciliation date. No code, schema, workflow or dependency was changed.
 
