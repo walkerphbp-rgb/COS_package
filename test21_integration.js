@@ -6,6 +6,8 @@
  *  21C source guards: one gate only (no second EXECUTED writer, no execute() export)
  *  21D migrations on fresh DB and on an existing DB with data (idempotent, data untouched, triggers bite)
  *  21E real backend: boot runs migrations, /health shows guards, human APPROVE executes once, repeat -> 409
+ *  21F token attribution (U1): COS_TOKENS name=token, identity from the token only, client decided_by ignored, 401s,
+ *      plus CHARACTERISATION of current duplicate/malformed-entry behaviour (documented, not endorsed)
  * Needs gate.js, db_migrations.js, mission_chain.js, provider_fallback.js, cos_backend.js, test17_schema.sql. Node 22.5+.
  */
 'use strict';
@@ -138,5 +140,54 @@ async function liveCase(dbPath, nonce) {
     check('21E-6 on the live DB file, audit rows cannot be rewritten', /append-only/.test(tamper || ''), tamper); v.close();
   } catch (e) { check('21E ran without exception', false, e.stack || e.message); }
   child.kill('SIGKILL');
+
+  // ---- 21F token attribution (U1): COS_TOKENS "name=token"; the approver identity comes ONLY from the authenticated token
+  const TA = 't21f-alice-' + 'a'.repeat(24), TB = 't21f-bob---' + 'b'.repeat(24), TS = 't21f-shared-' + 's'.repeat(24);
+  const rq = (P, tok, method, p, body) => new Promise((res, rej) => { const data = body ? JSON.stringify(body) : null;
+    const hd = { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}), ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) };
+    const r = http.request({ host: '127.0.0.1', port: P, path: p, method, headers: hd }, rs => { let t = ''; rs.on('data', c => t += c); rs.on('end', () => { let j = null; try { j = JSON.parse(t); } catch {} res({ status: rs.statusCode, json: j }); }); });
+    r.on('error', rej); if (data) r.write(data); r.end(); });
+  const kids = [];
+  async function boot21f(env, ids) {
+    const P = 20000 + Math.floor(Math.random() * 20000), dp = path.join(tmp, 'f' + P + '.db'); const sdb = new DatabaseSync(dp); sdb.exec(schema);
+    for (const id of ids) { sdb.prepare(`INSERT INTO missions (id,request_text,risk_tier,created_at) VALUES (?, 'x','high','t')`).run(id); dec(sdb, id, 'PROPOSED', 'r'); dec(sdb, id, 'AWAITING_APPROVAL', 'halt'); } sdb.close();
+    const c = spawn(process.execPath, [path.join(__dirname, 'cos_backend.js')], { env: { ...process.env, COS_TOKEN: '', COS_TOKENS: '', COS_DB: dp, COS_PORT: String(P), PORT: String(P), COS_HOST: '127.0.0.1', COS_MODE: 'MOCK', COS_INIT_DB: '0', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    kids.push(c); let log = ''; c.stdout.on('data', d => log += d); c.stderr.on('data', d => log += d);
+    let up = false; for (let i = 0; i < 50 && !up; i++) { try { up = (await rq(P, null, 'GET', '/health')).status === 200; } catch {} if (!up) await new Promise(r => setTimeout(r, 200)); }
+    return { P, dp, c, up, log: () => log };
+  }
+  const who = (dp, id) => { const v = new DatabaseSync(dp); const r = v.prepare(`SELECT status, rationale FROM decisions WHERE mission_id=? AND status IN ('APPROVED','REJECTED') ORDER BY id`).all(id); v.close(); return r; };
+  try {
+    const A = await boot21f({ COS_TOKENS: `alice=${TA},bob=${TB}` }, ['F1', 'F2', 'F3', 'F4']);
+    check('21F-1 backend with COS_TOKENS (two named tokens) started', A.up, A.log().slice(-300));
+    const r1 = await rq(A.P, TA, 'POST', '/api/missions/F1/decision', { decision: 'APPROVED' });
+    check('21F-2 alice\'s token: approval attributed to "alice" in the response and in the audit row', r1.status === 200 && r1.json.decided_by === 'alice' && who(A.dp, 'F1').some(x => x.status === 'APPROVED' && /approved by alice via/.test(x.rationale)), JSON.stringify(r1));
+    const r2 = await rq(A.P, TB, 'POST', '/api/missions/F2/decision', { decision: 'REJECTED' });
+    check('21F-3 bob\'s token: rejection attributed to "bob" (two tokens give two different names)', r2.status === 200 && r2.json.decided_by === 'bob' && who(A.dp, 'F2').some(x => x.status === 'REJECTED' && /rejected by bob via/.test(x.rationale)), JSON.stringify(r2));
+    const r3 = await rq(A.P, TA, 'POST', '/api/missions/F3/decision', { decision: 'APPROVED', decided_by: 'mallory' });
+    check('21F-4 a client-supplied decided_by is ignored: identity comes from the token only', r3.status === 200 && r3.json.decided_by === 'alice' && !who(A.dp, 'F3').some(x => /mallory/.test(x.rationale)), JSON.stringify(r3));
+    const r4 = await rq(A.P, TS, 'POST', '/api/missions/F4/decision', { decision: 'APPROVED' });
+    const r5 = await rq(A.P, null, 'POST', '/api/missions/F4/decision', { decision: 'APPROVED' });
+    check('21F-5 an unknown token and a missing token are both refused (401) and write no decision', r4.status === 401 && r5.status === 401 && who(A.dp, 'F4').length === 0, `${r4.status}/${r5.status}`);
+
+    // CHARACTERISATION of current behaviour (documents what the code does today; NOT an endorsement)
+    const D = await boot21f({ COS_TOKENS: `alice=${TS},bob=${TS}` }, ['D1']);
+    const d1 = await rq(D.P, TS, 'POST', '/api/missions/D1/decision', { decision: 'APPROVED' });
+    check('21F-6 CURRENT BEHAVIOUR (not endorsed): one token listed under two names is accepted silently and resolves to the LAST entry ("bob"); the U1 rule "a duplicate is not silently resolved" is NOT yet enforced', d1.status === 200 && d1.json.decided_by === 'bob', JSON.stringify(d1));
+    const O = await boot21f({ COS_TOKENS: `alice=${TS}`, COS_TOKEN: TS }, ['O1']);
+    const o1 = await rq(O.P, TS, 'POST', '/api/missions/O1/decision', { decision: 'APPROVED' });
+    check('21F-7 CURRENT BEHAVIOUR (not endorsed): the same token in COS_TOKEN and COS_TOKENS resolves to "operator" (COS_TOKEN is added last and wins)', o1.status === 200 && o1.json.decided_by === 'operator', JSON.stringify(o1));
+    const M = await boot21f({ COS_TOKENS: `alice=${TA},${TB}` }, ['M1', 'M2']);
+    const m1 = await rq(M.P, TB, 'POST', '/api/missions/M1/decision', { decision: 'APPROVED' });
+    const m2 = await rq(M.P, TA, 'POST', '/api/missions/M2/decision', { decision: 'APPROVED' });
+    check('21F-8 CURRENT BEHAVIOUR: a COS_TOKENS entry with no "=" is silently ignored (its token is refused, the valid entry still works)', m1.status === 401 && m2.status === 200 && m2.json.decided_by === 'alice', `${m1.status}/${m2.status}`);
+
+    // fail-closed length rule applies on a non-loopback host
+    const S = spawn(process.execPath, [path.join(__dirname, 'cos_backend.js')], { env: { ...process.env, COS_TOKEN: '', COS_TOKENS: 'alice=short', COS_DB: path.join(tmp, 'never.db'), COS_PORT: String(20000 + Math.floor(Math.random() * 20000)), COS_HOST: '0.0.0.0', COS_MODE: 'MOCK', COS_INIT_DB: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    kids.push(S); let slog = ''; S.stdout.on('data', d => slog += d); S.stderr.on('data', d => slog += d);
+    const sx = await Promise.race([new Promise(r => S.on('exit', c => r(c))), new Promise(r => setTimeout(() => r('timeout'), 8000))]);
+    check('21F-9 non-loopback host with a token shorter than 24 characters: refuses to start (exit 2), never listens', sx === 2 && /shorter than 24/.test(slog), `exit=${sx} ${slog.slice(-200)}`);
+  } catch (e) { check('21F ran without exception', false, e.stack || e.message); }
+  for (const k of kids) { try { k.kill('SIGKILL'); } catch {} }
   console.log(`\nTEST21 result=${failed === 0 ? 'PASS' : 'FAIL'} passed=${passed} failed=${failed}`); process.exit(failed === 0 ? 0 : 1);
 })();
