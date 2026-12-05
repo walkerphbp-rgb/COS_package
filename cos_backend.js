@@ -59,7 +59,7 @@
  *                        COS_PORT, then 8787.
  *   COS_HOST             default 127.0.0.1  (0.0.0.0 inside a container/for LAN)
  *   COS_TOKEN            single token; approver recorded as "operator"
- *   COS_TOKENS           "alice=tok1,bob=tok2"; approver = token's name
+ *   COS_TOKENS           "alice=tok1,bob=tok2"; approver = token's name (each token may appear only once, else refuse to start)
  *                        When COS_HOST is not loopback the server REFUSES TO
  *                        START unless a token of >= 24 characters is supplied
  *                        (no generated/ephemeral or short tokens on a network).
@@ -154,6 +154,16 @@ if (process.env.COS_TOKENS) {
   }
 }
 addToken('operator', process.env.COS_TOKEN);
+// A token must identify exactly one name. A duplicate is never silently resolved: refuse to start (names only, never token values).
+{
+  const seen = new Map(), dup = [];
+  for (const t of tokens) { const k = t.hash.toString('hex'); if (seen.has(k)) dup.push(`"${seen.get(k)}" and "${t.name}"`); else seen.set(k, t.name); }
+  if (dup.length) {
+    console.error(`REFUSING TO START (duplicate token): the same token is configured for ${dup.join('; ')}. A token must identify exactly one name.\n` +
+      'Fix COS_TOKEN / COS_TOKENS so that every token is different.');
+    process.exit(2);
+  }
+}
 let generated = null;
 if (!tokens.length) { generated = crypto.randomBytes(24).toString('hex'); addToken('operator', generated); }
 

@@ -7,7 +7,7 @@
  *  21D migrations on fresh DB and on an existing DB with data (idempotent, data untouched, triggers bite)
  *  21E real backend: boot runs migrations, /health shows guards, human APPROVE executes once, repeat -> 409
  *  21F token attribution (U1): COS_TOKENS name=token, identity from the token only, client decided_by ignored, 401s,
- *      plus CHARACTERISATION of current duplicate/malformed-entry behaviour (documented, not endorsed)
+ *      a duplicate token refuses to start; CHARACTERISATION of the still-open behaviours (shared names, entries without "=")
  * Needs gate.js, db_migrations.js, mission_chain.js, provider_fallback.js, cos_backend.js, test17_schema.sql. Node 22.5+.
  */
 'use strict';
@@ -170,23 +170,28 @@ async function liveCase(dbPath, nonce) {
     const r5 = await rq(A.P, null, 'POST', '/api/missions/F4/decision', { decision: 'APPROVED' });
     check('21F-5 an unknown token and a missing token are both refused (401) and write no decision', r4.status === 401 && r5.status === 401 && who(A.dp, 'F4').length === 0, `${r4.status}/${r5.status}`);
 
-    // CHARACTERISATION of current behaviour (documents what the code does today; NOT an endorsement)
-    const D = await boot21f({ COS_TOKENS: `alice=${TS},bob=${TS}` }, ['D1']);
-    const d1 = await rq(D.P, TS, 'POST', '/api/missions/D1/decision', { decision: 'APPROVED' });
-    check('21F-6 CURRENT BEHAVIOUR (not endorsed): one token listed under two names is accepted silently and resolves to the LAST entry ("bob"); the U1 rule "a duplicate is not silently resolved" is NOT yet enforced', d1.status === 200 && d1.json.decided_by === 'bob', JSON.stringify(d1));
-    const O = await boot21f({ COS_TOKENS: `alice=${TS}`, COS_TOKEN: TS }, ['O1']);
-    const o1 = await rq(O.P, TS, 'POST', '/api/missions/O1/decision', { decision: 'APPROVED' });
-    check('21F-7 CURRENT BEHAVIOUR (not endorsed): the same token in COS_TOKEN and COS_TOKENS resolves to "operator" (COS_TOKEN is added last and wins)', o1.status === 200 && o1.json.decided_by === 'operator', JSON.stringify(o1));
+    // a token may identify only ONE name: a duplicate is refused at boot, never silently resolved
+    const refuse = async env => { const c = spawn(process.execPath, [path.join(__dirname, 'cos_backend.js')], { env: { ...process.env, COS_TOKEN: '', COS_TOKENS: '', COS_DB: path.join(tmp, 'never.db'), COS_PORT: String(20000 + Math.floor(Math.random() * 20000)), COS_HOST: '127.0.0.1', COS_MODE: 'MOCK', COS_INIT_DB: '0', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      kids.push(c); let lg = ''; c.stdout.on('data', d => lg += d); c.stderr.on('data', d => lg += d);
+      const code = await Promise.race([new Promise(r => c.on('exit', x => r(x))), new Promise(r => setTimeout(() => r('timeout'), 8000))]); return { code, log: lg }; };
+    const d1 = await refuse({ COS_TOKENS: `alice=${TS},bob=${TS}` });
+    check('21F-6 one token listed under two names: refuses to start (exit 2), names both, never prints the token', d1.code === 2 && /duplicate token/.test(d1.log) && /alice/.test(d1.log) && /bob/.test(d1.log) && !d1.log.includes(TS), `exit=${d1.code} ${d1.log.slice(-200)}`);
+    const o1 = await refuse({ COS_TOKENS: `alice=${TS}`, COS_TOKEN: TS });
+    check('21F-7 the same token in COS_TOKEN and COS_TOKENS: refuses to start (exit 2), names "alice" and "operator"', o1.code === 2 && /duplicate token/.test(o1.log) && /alice/.test(o1.log) && /operator/.test(o1.log) && !o1.log.includes(TS), `exit=${o1.code} ${o1.log.slice(-200)}`);
+    const N = await boot21f({ COS_TOKENS: `alice=${TA},alice=${TB}` }, ['N1', 'N2']);
+    const n1 = await rq(N.P, TA, 'POST', '/api/missions/N1/decision', { decision: 'APPROVED' });
+    const n2 = await rq(N.P, TB, 'POST', '/api/missions/N2/decision', { decision: 'APPROVED' });
+    check('21F-8 CURRENT BEHAVIOUR (tokens per operator is still undecided): two DIFFERENT tokens may share one name; both work and are attributed to that name', n1.status === 200 && n2.status === 200 && n1.json.decided_by === 'alice' && n2.json.decided_by === 'alice', `${n1.status}/${n2.status}`);
     const M = await boot21f({ COS_TOKENS: `alice=${TA},${TB}` }, ['M1', 'M2']);
     const m1 = await rq(M.P, TB, 'POST', '/api/missions/M1/decision', { decision: 'APPROVED' });
     const m2 = await rq(M.P, TA, 'POST', '/api/missions/M2/decision', { decision: 'APPROVED' });
-    check('21F-8 CURRENT BEHAVIOUR: a COS_TOKENS entry with no "=" is silently ignored (its token is refused, the valid entry still works)', m1.status === 401 && m2.status === 200 && m2.json.decided_by === 'alice', `${m1.status}/${m2.status}`);
+    check('21F-9 CURRENT BEHAVIOUR: a COS_TOKENS entry with no "=" is silently ignored (its token is refused, the valid entry still works)', m1.status === 401 && m2.status === 200 && m2.json.decided_by === 'alice', `${m1.status}/${m2.status}`);
 
     // fail-closed length rule applies on a non-loopback host
     const S = spawn(process.execPath, [path.join(__dirname, 'cos_backend.js')], { env: { ...process.env, COS_TOKEN: '', COS_TOKENS: 'alice=short', COS_DB: path.join(tmp, 'never.db'), COS_PORT: String(20000 + Math.floor(Math.random() * 20000)), COS_HOST: '0.0.0.0', COS_MODE: 'MOCK', COS_INIT_DB: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
     kids.push(S); let slog = ''; S.stdout.on('data', d => slog += d); S.stderr.on('data', d => slog += d);
     const sx = await Promise.race([new Promise(r => S.on('exit', c => r(c))), new Promise(r => setTimeout(() => r('timeout'), 8000))]);
-    check('21F-9 non-loopback host with a token shorter than 24 characters: refuses to start (exit 2), never listens', sx === 2 && /shorter than 24/.test(slog), `exit=${sx} ${slog.slice(-200)}`);
+    check('21F-10 non-loopback host with a token shorter than 24 characters: refuses to start (exit 2), never listens', sx === 2 && /shorter than 24/.test(slog), `exit=${sx} ${slog.slice(-200)}`);
   } catch (e) { check('21F ran without exception', false, e.stack || e.message); }
   for (const k of kids) { try { k.kill('SIGKILL'); } catch {} }
   console.log(`\nTEST21 result=${failed === 0 ? 'PASS' : 'FAIL'} passed=${passed} failed=${failed}`); process.exit(failed === 0 ? 0 : 1);
