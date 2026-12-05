@@ -110,4 +110,13 @@ function bootPragmas(db, { readonly = false } = {}) {
   return String(Object.values(db.prepare('PRAGMA journal_mode').get())[0]).toLowerCase();
 }
 
-module.exports = { resolveConfig, inspect, containingMount, checkGuard, bootPragmas, BUSY_TIMEOUT_MS, isInside };
+// SQLite foreign keys are a PER-CONNECTION setting. Set it explicitly (never rely on the driver default),
+// read it back, and fail closed if it did not take. Call on every connection that WRITES, before any transaction.
+function enableForeignKeys(db) {
+  db.exec('PRAGMA foreign_keys = ON;');
+  const v = Number(Object.values(db.prepare('PRAGMA foreign_keys').get())[0]);
+  if (v !== 1) throw new Error(`foreign_keys could not be enabled on this connection (read-back ${v})`);
+  return true;
+}
+
+module.exports = { resolveConfig, inspect, containingMount, checkGuard, bootPragmas, enableForeignKeys, BUSY_TIMEOUT_MS, isInside };

@@ -202,6 +202,7 @@ function open(write) {
   if (!fs.existsSync(DB_PATH)) throw Object.assign(new Error('Database file not found'), { status: 503 });
   const db = new DatabaseSync(DB_PATH);
   db.exec(`PRAGMA busy_timeout = ${persistence.BUSY_TIMEOUT_MS};`);
+  if (write) { try { persistence.enableForeignKeys(db); } catch (e) { try { db.close(); } catch {} throw e; } }   // fail closed
   if (READONLY) db.exec('PRAGMA query_only = ON;');
   if (write) {
     db.exec(`CREATE TABLE IF NOT EXISTS backend_events (
@@ -521,6 +522,7 @@ if (!READONLY && fs.existsSync(DB_PATH)) {
     const d = new DatabaseSync(DB_PATH);
     try {
       const mode = persistence.bootPragmas(d);
+      persistence.enableForeignKeys(d);   // fail closed: a throw here is caught below and the service refuses to start
       MIGRATION = migrateVersioned(d);
       MIGRATION_SUMMARY = { ran: true, ok: !MIGRATION.fatal, version_before: MIGRATION.version_before, version_after: MIGRATION.version_after,
         applied: MIGRATION.report ? MIGRATION.report.applied.length : 0, warnings: MIGRATION.errors.length + (MIGRATION.report ? MIGRATION.report.skipped.length : 0) };
@@ -543,7 +545,7 @@ try {
   DEFAULT_MODE = router.defaultModeFromEnv(process.env);   // invalid => throws => refuse to boot
   if (!READONLY && fs.existsSync(DB_PATH)) {
     const d = new DatabaseSync(DB_PATH);
-    try { d.exec(`PRAGMA busy_timeout = ${persistence.BUSY_TIMEOUT_MS}`); formatLoader.registerFormats(d, FORMATS); } finally { d.close(); }
+    try { d.exec(`PRAGMA busy_timeout = ${persistence.BUSY_TIMEOUT_MS}`); persistence.enableForeignKeys(d); formatLoader.registerFormats(d, FORMATS); } finally { d.close(); }
   }
   console.log(`Router: default_mode=${DEFAULT_MODE}${DEFAULT_MODE !== 'ask' ? ' (ELEVATED by COS_DEFAULT_MODE)' : ''}`);
   console.log(`Formats: ${[...FORMATS.values()].map(f => `${f.id}@${f.version}`).join(', ')} | default=${FORMAT_CFG.default} allowed=${FORMAT_CFG.allowed.join(',')}`);

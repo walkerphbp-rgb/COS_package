@@ -190,6 +190,25 @@ const expectRefusal = async (env, code) => { const b = boot(env); const r = awai
       const v = new DatabaseSync(dp);
       const st = v.prepare(`SELECT status FROM decisions WHERE mission_id=? ORDER BY id`).all((r.json && r.json.mission_id) || '').map(x => x.status);
       check('23E-5 the drained request left its own truthful FAILED row; no COMPLETED/APPROVED/EXECUTED fabricated', st.includes('FAILED') && !st.some(x => /COMPLETED|APPROVED|EXECUTED/.test(x)) && v.prepare('SELECT COUNT(*) c FROM execution_log').get().c === 0, st.join(',')); v.close(); }
+
+    // ---------------- 23G foreign keys: explicit, read back, fail closed ----------------
+    { const fp = path.join(mk('F'), 'fk.db');
+      const orphan = d => d.prepare(`INSERT INTO decisions (mission_id,status,rationale,created_at) VALUES ('NO_SUCH_MISSION','PROPOSED','orphan','t')`).run();
+      let d = new DatabaseSync(fp); d.exec(schema); d.prepare(`INSERT INTO missions (id,request_text,created_at) VALUES ('M_OK','x','t')`).run(); d.close();
+      d = new DatabaseSync(fp);
+      check('23G-1 persistence.enableForeignKeys exists, returns true and the read-back is 1', typeof persistence.enableForeignKeys === 'function' && persistence.enableForeignKeys(d) === true && Number(Object.values(d.prepare('PRAGMA foreign_keys').get())[0]) === 1);
+      let err = null; try { orphan(d); } catch (e) { err = e; }
+      check('23G-2 orphan decision insert is REFUSED on an explicitly enabled connection', !!err && /FOREIGN KEY constraint failed/.test(String(err.message)), err && err.message);
+      let okErr = null; try { dec(d, 'M_OK', 'PROPOSED', 'valid parent'); } catch (e) { okErr = e; }
+      check('23G-3 a valid decision insert (parent exists) is accepted', okErr === null, okErr && okErr.message);
+      d.exec('PRAGMA foreign_keys = OFF;'); let off = null; try { orphan(d); } catch (e) { off = e; }
+      check('23G-4 mutation: with foreign_keys OFF the same orphan IS accepted (so 23G-2 proves enforcement, not luck)', off === null, off && off.message);
+      d.close();
+      let failClosed = null; try { persistence.enableForeignKeys({ exec() {}, prepare: () => ({ get: () => ({ foreign_keys: 0 }) }) }); } catch (e) { failClosed = e; }
+      check('23G-5 fails closed: a connection whose read-back is not 1 makes the helper throw', !!failClosed && /could not be enabled/.test(String(failClosed.message)), failClosed && failClosed.message);
+      const src = fs.readFileSync(path.join(__dirname, 'cos_backend.js'), 'utf8');
+      check('23G-6 cos_backend.js enables foreign keys on all three writing connections (open(write), boot migration, format registration)', (src.match(/persistence\.enableForeignKeys\(/g) || []).length === 3 && /if \(write\) \{ try \{ persistence\.enableForeignKeys\(db\)/.test(src));
+    }
   } catch (e) { check('test run completed without exception', false, e && e.stack); }
   console.log(`\nTEST23 result=${failed === 0 ? 'PASS' : 'FAIL'} passed=${passed} failed=${failed}`);
   process.exit(failed === 0 ? 0 : 1);
