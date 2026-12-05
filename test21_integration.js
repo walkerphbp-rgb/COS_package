@@ -160,6 +160,9 @@ async function liveCase(dbPath, nonce) {
   try {
     const A = await boot21f({ COS_TOKENS: `alice=${TA},bob=${TB}` }, ['F1', 'F2', 'F3', 'F4']);
     check('21F-1 backend with COS_TOKENS (two named tokens) started', A.up, A.log().slice(-300));
+    const hA = await rq(A.P, null, 'GET', '/health'), nv = (hA.json && hA.json.runtime && hA.json.runtime.node) || '';
+    const nm = /^v(\d+)\.(\d+)\.(\d+)/.exec(nv);
+    check('21F-1b /health reports the runtime Node version (matches the process, at least 22.5.0 as node:sqlite needs)', nv === process.version && !!nm && (+nm[1] > 22 || (+nm[1] === 22 && +nm[2] >= 5)), nv);
     const r1 = await rq(A.P, TA, 'POST', '/api/missions/F1/decision', { decision: 'APPROVED' });
     check('21F-2 alice\'s token: approval attributed to "alice" in the response and in the audit row', r1.status === 200 && r1.json.decided_by === 'alice' && who(A.dp, 'F1').some(x => x.status === 'APPROVED' && /approved by alice via/.test(x.rationale)), JSON.stringify(r1));
     const r2 = await rq(A.P, TB, 'POST', '/api/missions/F2/decision', { decision: 'REJECTED' });

@@ -404,7 +404,7 @@ function health(req, res) {
     formats: { schema_version: formatLoader.FORMAT_SCHEMA_VERSION, default: FORMAT_CFG.default, allowed: FORMAT_CFG.allowed, loaded: [...FORMATS.values()].map(f => ({ id: f.id, version: f.version, hash: f.hash })) },
     backup: B2.manager ? B2.manager.status() : { enabled: false },
     router: { default_mode: DEFAULT_MODE, default_mode_elevated: DEFAULT_MODE !== 'ask', modes: router.MODES, plans: Object.values(router.PLANS).map(p => ({ id: p.id, version: p.version, mode: p.mode })) },
-    persistence: persistenceBlock, init: { enabled: INIT_DB, result: INIT_RESULT }, shutting_down: shuttingDown, time: nowISO() });
+    persistence: persistenceBlock, init: { enabled: INIT_DB, result: INIT_RESULT }, shutting_down: shuttingDown, runtime: { node: process.version }, time: nowISO() });
   res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', ...SEC });
   res.end(req.method === 'HEAD' ? undefined : body);
 }
@@ -574,6 +574,7 @@ server.listen(PORT, HOST, () => {
       B2.manager.start();
     } catch (e) { console.error('B2 backup could not start: ' + String(e && e.message).slice(0, 200)); }
   }
+  console.log(`Runtime: node ${process.version} (${process.platform}/${process.arch})`);
   console.log(`Chief of Staff backend v${VERSION} on http://${HOST}:${PORT}  (mode=${MODE}${READONLY ? ', READ-ONLY' : ''})`);
   console.log(`Persistence: require=${PCFG.requirePersistent} root=${PCFG.persistentRoot || '-'} guard=${PCFG.requirePersistent ? 'pass' : 'not_required'} (db path from ${PCFG.dbPathSource})`);
   console.log(`DB: ${DB_PATH}${fs.existsSync(DB_PATH) ? '' : '   <-- NOT FOUND yet (set COS_INIT_DB=1 to create an empty one)'}`);
